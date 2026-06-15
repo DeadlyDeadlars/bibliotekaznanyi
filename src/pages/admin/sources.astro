@@ -1,0 +1,141 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import db from '../../lib/db';
+import { parseSource } from '../../lib/parser';
+if (Astro.cookies.get('admin_session')?.value !== 'ok') return Astro.redirect('/admin/login');
+
+let parseResult = '';
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const action = data.get('action') as string;
+
+  if (action === 'add') {
+    db.prepare('INSERT INTO rutube_sources (type, source_value, category_id) VALUES (?,?,?)')
+      .run(data.get('type'), data.get('source_value'), data.get('category_id') || null);
+    return Astro.redirect('/admin/sources');
+  }
+  if (action === 'delete') {
+    db.prepare('DELETE FROM rutube_sources WHERE id=?').run(data.get('id'));
+    return Astro.redirect('/admin/sources');
+  }
+  if (action === 'toggle') {
+    db.prepare('UPDATE rutube_sources SET is_active=1-is_active WHERE id=?').run(data.get('id'));
+    return Astro.redirect('/admin/sources');
+  }
+  if (action === 'parse_one') {
+    const source = db.prepare('SELECT * FROM rutube_sources WHERE id=?').get(data.get('id')) as any;
+    if (source) {
+      const added = await parseSource(source);
+      parseResult = `Добавлено видео: ${added}`;
+    }
+  }
+  if (action === 'parse_all') {
+    const sources = db.prepare('SELECT * FROM rutube_sources WHERE is_active=1').all() as any[];
+    let total = 0;
+    for (const s of sources) total += await parseSource(s);
+    parseResult = `Парсинг завершён. Добавлено видео: ${total}`;
+  }
+}
+
+const sources = db.prepare('SELECT s.*, c.name as cat_name FROM rutube_sources s LEFT JOIN categories c ON s.category_id=c.id ORDER BY s.created_at DESC').all() as any[];
+const categories = db.prepare('SELECT * FROM categories WHERE is_active=1').all() as any[];
+---
+<AdminLayout title="Источники парсера" page="sources">
+  <div class="adm-header">
+    <div class="adm-title">Источники парсера Rutube</div>
+    <div style="display:flex;gap:8px;">
+      <form method="POST" style="display:inline">
+        <input type="hidden" name="action" value="parse_all" />
+        <button type="submit" class="btn-xs btn-xs-primary" style="padding:8px 16px">
+          ▶ Запустить все
+        </button>
+      </form>
+      <button class="btn-xs btn-xs-gray" id="openAdd" style="padding:8px 16px">+ Добавить источник</button>
+    </div>
+  </div>
+
+  {parseResult && (
+    <div class="success-message" style="margin-bottom:16px">{parseResult}</div>
+  )}
+
+  <div class="adm-card">
+    <table class="adm-table">
+      <thead><tr><th>Тип</th><th>Значение</th><th>Категория</th><th>Последний парсинг</th><th>Статус</th><th>Действия</th></tr></thead>
+      <tbody>
+        {sources.map(s => (
+          <tr>
+            <td><span class="badge badge-blue">{s.type}</span></td>
+            <td style="font-size:13px;font-weight:500;max-width:200px;word-break:break-all">{s.source_value}</td>
+            <td style="font-size:12px;color:var(--text-2)">{s.cat_name ?? '—'}</td>
+            <td style="font-size:12px;color:var(--text-3)">{s.last_parsed_at ?? 'Никогда'}</td>
+            <td>{s.is_active ? <span class="badge badge-green">Активен</span> : <span class="badge badge-red">Отключён</span>}</td>
+            <td>
+              <div style="display:flex;gap:5px;">
+                <form method="POST" style="display:inline">
+                  <input type="hidden" name="action" value="parse_one" />
+                  <input type="hidden" name="id" value={s.id} />
+                  <button type="submit" class="btn-xs btn-xs-success">▶ Запустить</button>
+                </form>
+                <form method="POST" style="display:inline">
+                  <input type="hidden" name="action" value="toggle" />
+                  <input type="hidden" name="id" value={s.id} />
+                  <button type="submit" class="btn-xs btn-xs-gray">{s.is_active ? 'Откл.' : 'Вкл.'}</button>
+                </form>
+                <form method="POST" style="display:inline" onsubmit="return confirm('Удалить?')">
+                  <input type="hidden" name="action" value="delete" />
+                  <input type="hidden" name="id" value={s.id} />
+                  <button type="submit" class="btn-xs btn-xs-danger">Удалить</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        ))}
+        {sources.length === 0 && <tr><td colspan="6" style="text-align:center;color:var(--text-3);padding:32px">Источников нет. Добавьте первый!</td></tr>}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="adm-card" style="padding:16px 20px;">
+    <div style="font-size:13px;font-weight:700;margin-bottom:8px;">Примеры источников для поиска:</div>
+    <div style="font-size:12px;color:var(--text-2);line-height:2;">
+      <b>search</b> → математика для детей, русский алфавит, окружающий мир 1 класс<br/>
+      <b>channel</b> → ID канала на Rutube<br/>
+      <b>video</b> → ID конкретного видео (32 символа)
+    </div>
+  </div>
+
+  <div class="modal" id="addModal">
+    <div class="modal-box">
+      <h3>Добавить источник</h3>
+      <form method="POST" class="adm-form">
+        <input type="hidden" name="action" value="add" />
+        <div>
+          <label class="adm-label">Тип</label>
+          <select class="adm-input" name="type">
+            <option value="search">search — поиск по запросу</option>
+            <option value="channel">channel — канал</option>
+            <option value="video">video — конкретное видео</option>
+          </select>
+        </div>
+        <div><label class="adm-label">Значение (запрос / ID канала / ID видео)</label><input class="adm-input" name="source_value" required placeholder="математика для детей" /></div>
+        <div>
+          <label class="adm-label">Категория (необязательно)</label>
+          <select class="adm-input" name="category_id">
+            <option value="">— Автоопределение —</option>
+            {categories.map(c => <option value={c.id}>{c.name}</option>)}
+          </select>
+        </div>
+        <div class="modal-btns">
+          <button type="submit" class="btn-xs btn-xs-primary" style="padding:8px 18px">Добавить</button>
+          <button type="button" class="btn-xs btn-xs-gray" id="closeAdd" style="padding:8px 18px">Отмена</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</AdminLayout>
+
+<script>
+  document.getElementById('openAdd')?.addEventListener('click', () => document.getElementById('addModal')?.classList.add('open'));
+  document.getElementById('closeAdd')?.addEventListener('click', () => document.getElementById('addModal')?.classList.remove('open'));
+</script>

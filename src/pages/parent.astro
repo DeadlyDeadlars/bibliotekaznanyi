@@ -1,0 +1,149 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Icon from '../components/Icon.astro';
+import { getSession } from '../lib/auth';
+import db from '../lib/db';
+import bcrypt from 'bcryptjs';
+
+const user = getSession(Astro.cookies);
+if (!user) return Astro.redirect('/auth');
+if (user.role !== 'parent') return Astro.redirect('/');
+
+let pa = db.prepare('SELECT id FROM parent_accounts WHERE user_id = ?').get(user.id) as any;
+if (!pa) {
+  const r = db.prepare('INSERT INTO parent_accounts (user_id, pin_code) VALUES (?,?)').run(user.id, '0000');
+  pa = { id: r.lastInsertRowid };
+}
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const action = data.get('action') as string;
+  if (action === 'add_child') {
+    const hash = await bcrypt.hash(data.get('password') as string, 10);
+    const r = db.prepare("INSERT INTO users (username, email, password, role) VALUES (?,?,?,'child')")
+      .run(data.get('name'), data.get('email'), hash);
+    db.prepare('INSERT INTO children (parent_id, child_user_id, name, age, daily_limit_minutes) VALUES (?,?,?,?,?)')
+      .run(pa.id, r.lastInsertRowid, data.get('name'), data.get('age'), data.get('daily_limit') || 60);
+    return Astro.redirect('/parent');
+  }
+  if (action === 'set_limit') {
+    db.prepare('UPDATE children SET daily_limit_minutes = ? WHERE id = ? AND parent_id = ?')
+      .run(data.get('limit'), data.get('child_id'), pa.id);
+    return Astro.redirect('/parent');
+  }
+}
+
+const children = db.prepare(`
+  SELECT c.*, u.username,
+    (SELECT COUNT(*) FROM watch_statistics ws WHERE ws.user_id = c.child_user_id
+     AND ws.watched_at >= datetime('now','-7 days')) as videos_week,
+    (SELECT COALESCE(SUM(ws.watch_duration),0)/60 FROM watch_statistics ws WHERE ws.user_id = c.child_user_id
+     AND ws.watched_at >= datetime('now','-7 days')) as minutes_week
+  FROM children c JOIN users u ON c.child_user_id = u.id WHERE c.parent_id = ?
+`).all(pa.id) as any[];
+---
+<Layout title="Панель родителя">
+  <div class="content-header">
+    <h1>Кабинет родителя</h1>
+    <p>Следите за активностью детей и управляйте доступом</p>
+  </div>
+
+  <button class="btn-primary" id="openAdd">
+    <Icon name="plus" size={15} /> Добавить ребёнка
+  </button>
+
+  {children.length === 0 && <div class="empty-message"><p>Детей пока нет. Добавьте первого!</p></div>}
+
+  <div class="children-list">
+    {children.map(child => (
+      <div class="child-card">
+        <div class="child-top">
+          <div class="child-avatar"><Icon name="child" size={28} /></div>
+          <div>
+            <div class="child-name">{child.name}</div>
+            <div class="child-meta">{child.age} лет · @{child.username}</div>
+          </div>
+        </div>
+        <div class="stats-row">
+          <div class="stat-box stat-blue">
+            <div class="stat-num">{child.videos_week}</div>
+            <div class="stat-label">видео за неделю</div>
+          </div>
+          <div class="stat-box stat-pink">
+            <div class="stat-num">{Math.round(child.minutes_week)}</div>
+            <div class="stat-label">минут просмотра</div>
+          </div>
+          <div class="stat-box stat-yellow">
+            <div class="stat-num">{child.daily_limit_minutes}</div>
+            <div class="stat-label">лимит в день (мин)</div>
+          </div>
+        </div>
+        <form method="POST" class="limit-form">
+          <input type="hidden" name="action" value="set_limit" />
+          <input type="hidden" name="child_id" value={child.id} />
+          <label>Изменить дневной лимит (мин):</label>
+          <div class="limit-row">
+            <input type="number" name="limit" value={child.daily_limit_minutes} min="10" max="480" />
+            <button type="submit" class="btn-sm">Сохранить</button>
+          </div>
+        </form>
+      </div>
+    ))}
+  </div>
+
+  <div class="modal" id="modalAdd">
+    <div class="modal-box">
+      <h2>Добавить ребёнка</h2>
+      <form method="POST">
+        <input type="hidden" name="action" value="add_child" />
+        <div class="form-group"><label>Имя</label><input type="text" name="name" required /></div>
+        <div class="form-group"><label>Возраст</label><input type="number" name="age" min="3" max="18" required /></div>
+        <div class="form-group"><label>Email (для входа)</label><input type="email" name="email" required /></div>
+        <div class="form-group"><label>Пароль</label><input type="password" name="password" required minlength="6" /></div>
+        <div class="form-group"><label>Дневной лимит (мин)</label><input type="number" name="daily_limit" value="60" min="10" max="480" /></div>
+        <div class="modal-btns">
+          <button type="submit" class="btn-primary">Добавить</button>
+          <button type="button" class="btn-cancel" id="closeAdd">Отмена</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</Layout>
+
+<script>
+  document.getElementById('openAdd')?.addEventListener('click', () => document.getElementById('modalAdd')?.classList.add('open'));
+  document.getElementById('closeAdd')?.addEventListener('click', () => document.getElementById('modalAdd')?.classList.remove('open'));
+</script>
+
+<style>
+  .btn-primary { display:inline-flex; align-items:center; gap:7px; background:var(--primary); color:#fff; border:none; padding:9px 18px; border-radius:9px; font-weight:600; cursor:pointer; font-size:13px; font-family:inherit; transition:all .15s; margin-bottom:20px; }
+  .btn-primary:hover { background:var(--primary-h); }
+  .children-list { display:flex; flex-direction:column; gap:16px; }
+  .child-card { background:var(--card); border-radius:var(--radius-lg); padding:22px 24px; border:1px solid var(--border); }
+  .child-top { display:flex; align-items:center; gap:14px; margin-bottom:18px; }
+  .child-avatar { width:48px; height:48px; background:var(--primary-s); border-radius:12px; display:flex; align-items:center; justify-content:center; color:var(--primary); flex-shrink:0; }
+  .child-name { font-size:17px; font-weight:700; }
+  .child-meta { font-size:13px; color:var(--text-2); margin-top:2px; }
+  .stats-row { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:18px; }
+  .stat-box { border-radius:10px; padding:14px; text-align:center; color:#fff; }
+  .stat-blue { background:linear-gradient(135deg,#818cf8,#6366f1); }
+  .stat-pink { background:linear-gradient(135deg,#f472b6,#ec4899); }
+  .stat-yellow { background:linear-gradient(135deg,#fbbf24,#f59e0b); color:#1c1917; }
+  .stat-num { font-size:26px; font-weight:800; }
+  .stat-label { font-size:11px; margin-top:3px; opacity:.9; }
+  .limit-form label { font-size:13px; font-weight:600; display:block; margin-bottom:6px; color:var(--text-2); }
+  .limit-row { display:flex; gap:8px; align-items:center; }
+  .limit-row input { width:90px; padding:7px 10px; border:1.5px solid var(--border); border-radius:8px; font-family:inherit; font-size:13px; font-weight:600; background:var(--bg-2); }
+  .btn-sm { display:inline-flex; align-items:center; gap:5px; background:var(--bg-2); color:var(--text); border:1px solid var(--border); padding:7px 13px; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; font-family:inherit; transition:all .15s; }
+  .btn-sm:hover { border-color:var(--primary); color:var(--primary); }
+  .btn-cancel { background:var(--bg-2); color:var(--text); border:none; padding:9px 18px; border-radius:9px; font-weight:600; cursor:pointer; font-size:13px; font-family:inherit; }
+  .modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(2px); }
+  .modal.open { display:flex; }
+  .modal-box { background:var(--card); padding:32px; border-radius:var(--radius-lg); width:90%; max-width:460px; max-height:90vh; overflow-y:auto; box-shadow:var(--shadow-lg); }
+  .modal-box h2 { font-size:18px; font-weight:800; margin-bottom:20px; }
+  .modal-btns { display:flex; gap:10px; margin-top:20px; }
+  .form-group { margin-bottom:14px; }
+  .form-group label { display:block; font-weight:600; font-size:13px; margin-bottom:5px; }
+  .form-group input, .form-group select { width:100%; padding:9px 12px; border:1.5px solid var(--border); border-radius:8px; font-family:inherit; font-size:13px; font-weight:500; background:var(--bg-2); color:var(--text); }
+  @media (max-width:600px) { .stats-row { grid-template-columns:1fr; } }
+</style>

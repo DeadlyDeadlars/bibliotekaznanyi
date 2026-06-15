@@ -1,0 +1,60 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import db from '../../lib/db';
+if (Astro.cookies.get('admin_session')?.value !== 'ok') return Astro.redirect('/admin/login');
+
+const totalVideos   = (db.prepare('SELECT COUNT(*) as c FROM videos').get() as any).c;
+const activeVideos  = (db.prepare('SELECT COUNT(*) as c FROM videos WHERE is_active=1').get() as any).c;
+const pendingVideos = (db.prepare('SELECT COUNT(*) as c FROM videos WHERE is_active=0').get() as any).c;
+const totalUsers    = (db.prepare('SELECT COUNT(*) as c FROM users').get() as any).c;
+const totalSources  = (db.prepare('SELECT COUNT(*) as c FROM rutube_sources').get() as any).c;
+const recentLogs    = db.prepare('SELECT * FROM parser_logs ORDER BY created_at DESC LIMIT 8').all() as any[];
+---
+<AdminLayout title="Обзор" page="dashboard">
+  <div class="adm-header">
+    <div class="adm-title">Обзор</div>
+  </div>
+
+  <div class="adm-stats">
+    <div class="adm-stat">
+      <div class="adm-stat-num">{totalVideos}</div>
+      <div class="adm-stat-label">Всего видео</div>
+    </div>
+    <div class="adm-stat">
+      <div class="adm-stat-num" style="color:#10b981">{activeVideos}</div>
+      <div class="adm-stat-label">Опубликовано</div>
+    </div>
+    <div class="adm-stat">
+      <div class="adm-stat-num" style="color:#f59e0b">{pendingVideos}</div>
+      <div class="adm-stat-label">На модерации</div>
+    </div>
+    <div class="adm-stat">
+      <div class="adm-stat-num">{totalUsers}</div>
+      <div class="adm-stat-label">Пользователей</div>
+    </div>
+    <div class="adm-stat">
+      <div class="adm-stat-num">{totalSources}</div>
+      <div class="adm-stat-label">Источников парсера</div>
+    </div>
+  </div>
+
+  <div class="adm-card">
+    <div class="adm-card-header">
+      <div class="adm-card-title">Последние логи парсера</div>
+      <a href="/admin/logs" class="btn-xs btn-xs-gray">Все логи</a>
+    </div>
+    <table class="adm-table">
+      <thead><tr><th>Время</th><th>Сообщение</th><th>Тип</th></tr></thead>
+      <tbody>
+        {recentLogs.map(log => (
+          <tr>
+            <td style="white-space:nowrap;color:var(--text-2);font-size:12px">{log.created_at}</td>
+            <td class={`log-${log.type}`}>{log.message}</td>
+            <td><span class={`badge ${log.type==='success'?'badge-green':log.type==='error'?'badge-red':'badge-blue'}`}>{log.type}</span></td>
+          </tr>
+        ))}
+        {recentLogs.length === 0 && <tr><td colspan="3" style="text-align:center;color:var(--text-3);padding:24px">Логов пока нет</td></tr>}
+      </tbody>
+    </table>
+  </div>
+</AdminLayout>

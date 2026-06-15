@@ -1,0 +1,18 @@
+---
+import Layout from '../layouts/Layout.astro';
+import VideoCard from '../components/VideoCard.astro';
+import { getVideos } from '../lib/api';
+import { getSession } from '../lib/auth';
+
+const user = await getSession(Astro.cookies);
+const videos = await getVideos();
+---
+<Layout title="Рекомендуемые">
+  <div class="content-header">
+    <h1>⭐ Рекомендуемые</h1>
+    <p>Подборка лучших видео для тебя</p>
+  </div>
+  <div class="video-grid">
+    {videos.map(v => <VideoCard video={v} />)}
+  </div>
+</Layout>

@@ -1,0 +1,141 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import VideoCard from '../../components/VideoCard.astro';
+import Icon from '../../components/Icon.astro';
+import { getVideo, getVideos, formatDuration, checkAchievements } from '../../lib/api';
+import { getSession } from '../../lib/auth';
+import db from '../../lib/db';
+
+const user = getSession(Astro.cookies);
+const { id } = Astro.params;
+const videoId = Number(id);
+
+const video = await getVideo(videoId);
+if (!video) return Astro.redirect('/');
+
+if (user) {
+  db.prepare('INSERT INTO watch_statistics (user_id, video_id) VALUES (?, ?)').run(user.id, videoId);
+  db.prepare('INSERT OR IGNORE INTO history (user_id, video_id) VALUES (?, ?)').run(user.id, videoId);
+  db.prepare('UPDATE videos SET view_count = view_count + 1 WHERE id = ?').run(videoId);
+}
+
+const newAchievements = user ? checkAchievements(user.id) : [];
+
+const isFavorite = user
+  ? !!(db.prepare('SELECT id FROM favorites WHERE user_id = ? AND video_id = ?').get(user.id, videoId))
+  : false;
+
+const recommended = (await getVideos(`category_id=${video.category_id}`))
+  .filter(v => v.id !== videoId).slice(0, 10);
+---
+<Layout title={video.title} newAchievements={newAchievements}>
+  <div class="watch-page">
+    <div class="primary-content">
+      <div class="video-container">
+        <iframe src={video.rutube_url} allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>
+      </div>
+
+      <h1 class="video-title">{video.title}</h1>
+
+      <div class="video-stats">
+        <span class="vstat">{video.category_name}</span>
+        <span class="vstat-dot">·</span>
+        <span class="vstat">{video.age_group}</span>
+        <span class="vstat-dot">·</span>
+        <span class="vstat">{formatDuration(video.duration)}</span>
+        {user && (
+          <button class={`fav-btn ${isFavorite ? 'fav-active' : ''}`} id="favBtn"
+            data-video-id={videoId} data-favorited={isFavorite}>
+            <Icon name={isFavorite ? 'heart-solid' : 'heart'} size={15} />
+            {isFavorite ? 'В избранном' : 'В избранное'}
+          </button>
+        )}
+      </div>
+
+      {video.description && (
+        <div class="desc-box">
+          <button class="desc-toggle" id="descToggle" aria-expanded="false">
+            <span id="descToggleText">Показать описание</span>
+            <svg id="descArrow" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transition:transform .2s"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div id="descContent" style="display:none;margin-top:10px;white-space:pre-wrap">{video.description}</div>
+        </div>
+      )}
+    </div>
+
+    <div class="secondary-content">
+      <div class="rec-title">Похожие видео</div>
+      {recommended.map(rec => (
+        <a href={`/video/${rec.id}`} class="rec-video">
+          <div class="rec-thumb">
+            <img src={rec.preview_url} alt="" loading="lazy" />
+            <span class="rec-dur">{formatDuration(rec.duration)}</span>
+          </div>
+          <div class="rec-info">
+            <div class="rec-video-title">{rec.title}</div>
+            <div class="rec-meta">{rec.category_name} · {rec.age_group}</div>
+          </div>
+        </a>
+      ))}
+    </div>
+  </div>
+</Layout>
+
+<script>
+  // Description toggle
+  document.getElementById('descToggle')?.addEventListener('click', () => {
+    const content = document.getElementById('descContent')!;
+    const text = document.getElementById('descToggleText')!;
+    const arrow = document.getElementById('descArrow')!;
+    const open = content.style.display === 'none';
+    content.style.display = open ? 'block' : 'none';
+    text.textContent = open ? 'Скрыть описание' : 'Показать описание';
+    arrow.style.transform = open ? 'rotate(180deg)' : '';
+  });
+
+  const btn = document.getElementById('favBtn') as HTMLButtonElement | null;
+  btn?.addEventListener('click', async () => {
+    const videoId = btn.dataset.videoId;
+    const favorited = btn.dataset.favorited === 'true';
+    const res = await fetch('/api/favorites', {
+      method: favorited ? 'DELETE' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ videoId }),
+    });
+    if (res.ok) {
+      btn.dataset.favorited = favorited ? 'false' : 'true';
+      btn.classList.toggle('fav-active');
+      const icon = btn.querySelector('svg');
+      // re-render handled server-side on next load
+      btn.childNodes[btn.childNodes.length - 1].textContent = favorited ? ' В избранное' : ' В избранном';
+    }
+  });
+</script>
+
+<style>
+  .watch-page { display:flex; gap:24px; }
+  .primary-content { flex:1; min-width:0; }
+  .video-container { position:relative; width:100%; padding-bottom:56.25%; background:#000; border-radius:var(--radius-lg); overflow:hidden; margin-bottom:16px; }
+  .video-container iframe { position:absolute; inset:0; width:100%; height:100%; border:none; }
+  .video-title { font-size:20px; font-weight:700; margin-bottom:12px; letter-spacing:-.3px; }
+  .video-stats { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:14px; border-bottom:1px solid var(--border); margin-bottom:14px; }
+  .vstat { font-size:13px; color:var(--text-2); font-weight:500; }
+  .vstat-dot { color:var(--border); }
+  .fav-btn { margin-left:auto; display:inline-flex; align-items:center; gap:6px; background:var(--bg-2); color:var(--text-2); border:1.5px solid var(--border); padding:6px 14px; border-radius:8px; cursor:pointer; font-size:13px; font-weight:600; font-family:inherit; transition:all .15s; }
+  .fav-btn:hover { border-color:var(--primary); color:var(--primary); background:var(--primary-s); }
+  .fav-btn.fav-active { background:var(--primary-s); color:var(--primary); border-color:var(--primary); }
+  .desc-box { background:var(--bg-2); border-radius:var(--radius); padding:14px 16px; font-size:14px; line-height:1.65; color:var(--text-2); }
+  .desc-toggle { display:flex; align-items:center; gap:6px; background:none; border:none; cursor:pointer; font-size:13px; font-weight:600; color:var(--text-2); font-family:inherit; padding:0; }
+  .desc-toggle:hover { color:var(--primary); }
+  .secondary-content { width:360px; flex-shrink:0; }
+  .rec-title { font-size:15px; font-weight:700; margin-bottom:14px; }
+  .rec-video { display:flex; gap:10px; margin-bottom:12px; text-decoration:none; color:inherit; }
+  .rec-video:hover .rec-video-title { color:var(--primary); }
+  .rec-thumb { position:relative; width:160px; height:90px; flex-shrink:0; border-radius:9px; overflow:hidden; background:var(--bg-2); }
+  .rec-thumb img { width:100%; height:100%; object-fit:cover; }
+  .rec-dur { position:absolute; bottom:4px; right:4px; background:rgba(0,0,0,.75); color:#fff; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:600; }
+  .rec-info { flex:1; min-width:0; }
+  .rec-video-title { font-size:13px; font-weight:600; line-height:1.4; margin-bottom:4px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; transition:color .15s; }
+  .rec-meta { font-size:12px; color:var(--text-2); }
+  @media (max-width:1000px) { .watch-page { flex-direction:column; } .secondary-content { width:100%; } }
+</style>

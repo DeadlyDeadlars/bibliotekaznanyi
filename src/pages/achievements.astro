@@ -1,0 +1,78 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Icon from '../components/Icon.astro';
+import { getSession } from '../lib/auth';
+import { checkAchievements } from '../lib/api';
+import db from '../lib/db';
+
+const user = getSession(Astro.cookies);
+if (!user) return Astro.redirect('/auth');
+
+const newlyEarned = checkAchievements(user.id);
+
+const allAch = db.prepare('SELECT * FROM achievements ORDER BY requirement_value').all() as any[];
+const earnedIds = new Set(
+  (db.prepare('SELECT achievement_id FROM user_achievements WHERE user_id=?').all(user.id) as any[])
+    .map((r: any) => r.achievement_id)
+);
+const progress = db.prepare(`
+  SELECT COUNT(DISTINCT video_id) as videos_watched,
+    COALESCE(SUM(watch_duration),0)/60.0 as minutes_watched,
+    COUNT(DISTINCT date(watched_at)) as days_active
+  FROM watch_statistics WHERE user_id=?
+`).get(user.id) as any;
+
+const iconMap: Record<string, string> = {
+  star:'star', book:'book', graduation:'graduation', trophy:'trophy', globe:'globe', clock:'clock',
+};
+---
+<Layout title="Достижения" newAchievements={newlyEarned}>
+  <div class="progress-card">
+    <h1>Достижения</h1>
+    <div class="progress-stats">
+      <div class="pstat"><div class="pnum">{progress.videos_watched}</div><div class="plabel">Видео просмотрено</div></div>
+      <div class="pstat"><div class="pnum">{Math.round(progress.minutes_watched)}</div><div class="plabel">Минут обучения</div></div>
+      <div class="pstat"><div class="pnum">{earnedIds.size}</div><div class="plabel">Достижений</div></div>
+      <div class="pstat"><div class="pnum">{progress.days_active}</div><div class="plabel">Дней активности</div></div>
+    </div>
+  </div>
+
+  <div class="ach-grid">
+    {allAch.map(ach => (
+      <div class={`ach-card ${earnedIds.has(ach.id) ? 'earned' : 'locked'}`}>
+        <div class="ach-icon">
+          <Icon name={iconMap[ach.icon] ?? 'star'} size={32} />
+        </div>
+        <div class="ach-name">{ach.name}</div>
+        <div class="ach-desc">{ach.description}</div>
+        {earnedIds.has(ach.id)
+          ? <div class="ach-badge"><Icon name="check" size={12} /> Получено</div>
+          : <div class="ach-req"><Icon name="lock" size={12} /> Нужно: {ach.requirement_value}</div>
+        }
+      </div>
+    ))}
+  </div>
+</Layout>
+
+<script>
+</script>
+
+<style>
+  .progress-card { background:linear-gradient(135deg,var(--primary),#8b5cf6); color:#fff; padding:28px 32px; border-radius:var(--radius-lg); margin-bottom:28px; box-shadow:0 8px 24px rgba(99,102,241,.3); }
+  .progress-card h1 { font-size:22px; font-weight:800; margin-bottom:18px; }
+  .progress-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:16px; }
+  .pstat { text-align:center; }
+  .pnum { font-size:36px; font-weight:900; }
+  .plabel { font-size:12px; opacity:.85; margin-top:3px; font-weight:500; }
+  .ach-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:16px; }
+  .ach-card { background:var(--card); border-radius:var(--radius-lg); padding:24px; text-align:center; border:1px solid var(--border); transition:all .2s; }
+  .ach-card:hover { transform:translateY(-3px); box-shadow:var(--shadow); }
+  .ach-card.earned { border-color:#f59e0b; box-shadow:0 0 0 1px #f59e0b; }
+  .ach-card.locked { opacity:.45; filter:grayscale(1); }
+  .ach-icon { width:60px; height:60px; background:var(--primary-s); border-radius:14px; display:flex; align-items:center; justify-content:center; color:var(--primary); margin:0 auto 14px; }
+  .ach-card.earned .ach-icon { background:#fef3c7; color:#d97706; }
+  .ach-name { font-size:15px; font-weight:700; margin-bottom:6px; }
+  .ach-desc { font-size:12px; color:var(--text-2); line-height:1.5; }
+  .ach-badge { display:inline-flex; align-items:center; gap:5px; background:#fef3c7; color:#92400e; padding:4px 12px; border-radius:99px; font-size:11px; font-weight:700; margin-top:12px; }
+  .ach-req { display:inline-flex; align-items:center; gap:5px; color:var(--text-3); font-size:11px; font-weight:600; margin-top:12px; }
+</style>

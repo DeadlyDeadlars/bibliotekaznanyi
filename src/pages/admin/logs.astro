@@ -1,0 +1,39 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import db from '../../lib/db';
+if (Astro.cookies.get('admin_session')?.value !== 'ok') return Astro.redirect('/admin/login');
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const action = data.get('action') as string;
+  if (action === 'clear') db.prepare('DELETE FROM parser_logs').run();
+  return Astro.redirect('/admin/logs');
+}
+
+const logs = db.prepare('SELECT * FROM parser_logs ORDER BY created_at DESC LIMIT 200').all() as any[];
+---
+<AdminLayout title="Логи парсера" page="logs">
+  <div class="adm-header">
+    <div class="adm-title">Логи парсера</div>
+    <form method="POST" onsubmit="return confirm('Очистить все логи?')">
+      <input type="hidden" name="action" value="clear" />
+      <button type="submit" class="btn-xs btn-xs-danger" style="padding:7px 14px">Очистить</button>
+    </form>
+  </div>
+  <div class="adm-card">
+    <table class="adm-table">
+      <thead><tr><th>Время</th><th>Источник</th><th>Сообщение</th><th>Тип</th></tr></thead>
+      <tbody>
+        {logs.map(log => (
+          <tr>
+            <td style="white-space:nowrap;font-size:12px;color:var(--text-3)">{log.created_at}</td>
+            <td style="font-size:12px;color:var(--text-2)">#{log.source_id ?? '—'}</td>
+            <td class={`log-${log.type}`} style="font-size:13px">{log.message}</td>
+            <td><span class={`badge ${log.type==='success'?'badge-green':log.type==='error'?'badge-red':'badge-blue'}`}>{log.type}</span></td>
+          </tr>
+        ))}
+        {logs.length === 0 && <tr><td colspan="4" style="text-align:center;color:var(--text-3);padding:32px">Логов нет</td></tr>}
+      </tbody>
+    </table>
+  </div>
+</AdminLayout>

@@ -1,0 +1,23 @@
+{
+  "name": "bibliotekaznanyi-astro",
+  "type": "module",
+  "version": "0.0.1",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "astro dev --host",
+    "build": "astro build",
+    "preview": "astro preview --host",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/node": "^10.0.0",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/better-sqlite3": "^7.6.13",
+    "astro": "^6.0.8",
+    "bcryptjs": "^3.0.3",
+    "better-sqlite3": "^12.9.0",
+    "mysql2": "^3.9.0"
+  }
+}

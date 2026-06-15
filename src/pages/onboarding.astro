@@ -1,0 +1,79 @@
+---
+import { getSession } from '../lib/auth';
+import db from '../lib/db';
+
+const user = getSession(Astro.cookies);
+if (!user) return Astro.redirect('/auth');
+
+const u = db.prepare('SELECT onboarding_done FROM users WHERE id=?').get(user.id) as any;
+if (u?.onboarding_done) return Astro.redirect('/');
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const interests = data.getAll('interests') as string[];
+  db.prepare('UPDATE users SET onboarding_done=1, interests=? WHERE id=?')
+    .run(interests.join(','), user.id);
+  return Astro.redirect('/');
+}
+
+const categories = db.prepare('SELECT * FROM categories WHERE is_active=1 ORDER BY name').all() as any[];
+---
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Добро пожаловать — Библиотека Знаний</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/main.css" />
+  <script>document.documentElement.setAttribute('data-theme', localStorage.getItem('theme') ?? 'light')</script>
+</head>
+<body style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#667eea,#764ba2);padding:20px;">
+  <div style="background:var(--card);border-radius:24px;padding:44px;max-width:560px;width:100%;box-shadow:var(--shadow-lg);">
+    <div style="text-align:center;margin-bottom:32px;">
+      <div style="width:56px;height:56px;background:var(--primary);border-radius:16px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px;margin:0 auto 16px;">📚</div>
+      <h1 style="font-size:22px;font-weight:800;margin-bottom:8px;">Привет, {user.username}! 👋</h1>
+      <p style="color:var(--text-2);font-size:14px;">Выбери предметы которые тебе интересны, и мы подберём лучшие видео</p>
+    </div>
+
+    <form method="POST">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:28px;">
+        {categories.map(c => (
+          <label style="cursor:pointer;">
+            <input type="checkbox" name="interests" value={c.id} style="display:none" class="int-cb" />
+            <div class="int-card">
+              <span class="int-name">{c.name}</span>
+            </div>
+          </label>
+        ))}
+      </div>
+      <button type="submit" style="width:100%;padding:13px;background:var(--primary);color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;">
+        Начать обучение →
+      </button>
+      <a href="/" style="display:block;text-align:center;margin-top:12px;color:var(--text-3);font-size:13px;text-decoration:none;">
+        Пропустить
+      </a>
+    </form>
+  </div>
+
+  <style>
+    .int-card {
+      border:2px solid var(--border); border-radius:12px; padding:14px 16px;
+      transition:all .15s; background:var(--bg-2); text-align:center;
+    }
+    .int-cb:checked + .int-card {
+      border-color:var(--primary); background:var(--primary-s); color:var(--primary);
+    }
+    .int-card:hover { border-color:var(--primary); }
+    .int-name { font-size:13px; font-weight:600; }
+  </style>
+
+  <script>
+    document.querySelectorAll('.int-cb').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const card = cb.nextElementSibling as HTMLElement;
+        card.style.transform = (cb as HTMLInputElement).checked ? 'scale(0.97)' : '';
+      });
+    });
+  </script>
+</body>
+</html>

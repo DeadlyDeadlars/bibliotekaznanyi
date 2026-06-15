@@ -1,0 +1,5 @@
+---
+import { destroySession } from '../lib/auth';
+destroySession(Astro.cookies);
+return Astro.redirect('/auth');
+---

@@ -1,0 +1,49 @@
+---
+import db from '../../lib/db';
+import bcrypt from 'bcryptjs';
+
+if (Astro.cookies.get('admin_session')?.value === 'ok') return Astro.redirect('/admin');
+
+let error = '';
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const username = data.get('username') as string;
+  const password = data.get('password') as string;
+
+  // Create default admin on first run
+  const existing = db.prepare('SELECT * FROM admin_users WHERE username = ?').get(username) as any;
+  if (!existing && username === 'admin') {
+    const hash = await bcrypt.hash('admin123', 10);
+    db.prepare('INSERT OR IGNORE INTO admin_users (username, password) VALUES (?,?)').run('admin', hash);
+  }
+
+  const admin = db.prepare('SELECT * FROM admin_users WHERE username = ?').get(username) as any;
+  if (admin && await bcrypt.compare(password, admin.password)) {
+    Astro.cookies.set('admin_session', 'ok', { httpOnly: true, path: '/', maxAge: 86400 * 7 });
+    return Astro.redirect('/admin');
+  }
+  error = 'Неверный логин или пароль';
+}
+---
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Вход — Админ</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/main.css" />
+</head>
+<body style="background:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;">
+  <div style="background:#fff;padding:40px;border-radius:16px;width:100%;max-width:380px;box-shadow:0 20px 60px rgba(0,0,0,.4);">
+    <h1 style="font-size:20px;font-weight:800;margin-bottom:4px;">Вход в админ-панель</h1>
+    <p style="font-size:13px;color:var(--text-2);margin-bottom:24px;">Библиотека Знаний</p>
+    {error && <div class="error-message">{error}</div>}
+    <form method="POST">
+      <div class="form-group"><label>Логин</label><input type="text" name="username" required value="admin" /></div>
+      <div class="form-group"><label>Пароль</label><input type="password" name="password" required placeholder="admin123" /></div>
+      <button type="submit" class="auth-submit">Войти</button>
+    </form>
+    <p style="font-size:12px;color:var(--text-3);margin-top:16px;text-align:center;">По умолчанию: admin / admin123</p>
+  </div>
+</body>
+</html>

@@ -1,0 +1,158 @@
+---
+import { getSession, sendOTP, verifyOTP, createSession } from '../lib/auth';
+import db from '../lib/db';
+import bcrypt from 'bcryptjs';
+
+const user = getSession(Astro.cookies);
+if (user) return Astro.redirect('/');
+
+let error = '';
+let success = '';
+let step = 1;
+let pendingEmail = '';
+let pendingUserId: number | null = null;
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const action = data.get('action') as string;
+
+  if (action === 'login') {
+    const email = (data.get('email') as string).toLowerCase().trim();
+    const password = data.get('password') as string;
+    const u = db.prepare('SELECT id, username, password, is_blocked FROM users WHERE email = ?').get(email) as any;
+    if (!u) {
+      error = 'Пользователь не найден';
+    } else if (u.is_blocked) {
+      error = 'Аккаунт заблокирован';
+    } else {
+      const valid = await bcrypt.compare(password, u.password);
+      if (!valid) {
+        error = 'Неверный пароль';
+      } else {
+        const sent = await sendOTP(email);
+        if (sent) {
+          step = 2; pendingEmail = email; pendingUserId = u.id;
+          success = `Код отправлен на ${email}`;
+        } else {
+          createSession(u.id, Astro.cookies);
+          return Astro.redirect('/');
+        }
+      }
+    }
+  }
+
+  if (action === 'verify_otp') {
+    const email = (data.get('email') as string).toLowerCase().trim();
+    const token = data.get('code') as string;
+    const userId = Number(data.get('user_id'));
+    const result = await verifyOTP(email, token);
+    if (result) {
+      createSession(userId, Astro.cookies);
+      return Astro.redirect('/');
+    } else {
+      error = 'Неверный код'; step = 2;
+      pendingEmail = email; pendingUserId = userId;
+    }
+  }
+
+  if (action === 'register') {
+    const username = data.get('username') as string;
+    const email = (data.get('email') as string).toLowerCase().trim();
+    const password = data.get('password') as string;
+    const role = (data.get('role') as string) || 'child';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      error = 'Введите корректный email';
+    } else
+    try {
+      const hash = await bcrypt.hash(password, 10);
+      const result = db.prepare(
+        'INSERT INTO users (username, email, password, role) VALUES (?, ?, ?, ?)'
+      ).run(username, email, hash, role);
+      createSession(result.lastInsertRowid as number, Astro.cookies);
+      return Astro.redirect('/onboarding');
+    } catch (e: any) {
+      error = e.message?.includes('UNIQUE') ? 'Email или имя уже занято' : 'Ошибка регистрации';
+    }
+  }
+}
+---
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Вход — Библиотека Знаний</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/main.css" />
+</head>
+<body>
+  <div class="auth-container">
+    <div class="auth-card">
+      <div style="display:flex;justify-content:center;margin-bottom:14px;">
+        <div style="width:48px;height:48px;background:var(--primary);border-radius:12px;display:flex;align-items:center;justify-content:center;color:#fff;">
+          <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"/></svg>
+        </div>
+      </div>
+      <h2>Библиотека Знаний</h2>
+      <p class="subtitle">Учись с удовольствием!</p>
+
+      {error && <div class="error-message">{error}</div>}
+      {success && <div class="success-message">{success}</div>}
+
+      {step === 2 ? (
+        <form method="POST">
+          <input type="hidden" name="action" value="verify_otp" />
+          <input type="hidden" name="email" value={pendingEmail} />
+          <input type="hidden" name="user_id" value={pendingUserId ?? ''} />
+          <div class="form-group">
+            <label>Код из письма</label>
+            <input type="text" name="code" placeholder="000000" required autofocus />
+          </div>
+          <button type="submit" class="auth-submit">Подтвердить</button>
+        </form>
+      ) : (
+        <>
+          <div class="auth-tabs">
+            <button class="auth-tab active" id="tabLogin">Вход</button>
+            <button class="auth-tab" id="tabReg">Регистрация</button>
+          </div>
+          <form method="POST" id="loginForm">
+            <input type="hidden" name="action" value="login" />
+            <div class="form-group"><label>Email</label><input type="email" name="email" required /></div>
+            <div class="form-group"><label>Пароль</label><input type="password" name="password" required /></div>
+            <button type="submit" class="auth-submit">Войти</button>
+          </form>
+          <form method="POST" id="regForm" style="display:none">
+            <input type="hidden" name="action" value="register" />
+            <div class="form-group"><label>Имя пользователя</label><input type="text" name="username" required /></div>
+            <div class="form-group"><label>Email</label><input type="email" name="email" required /></div>
+            <div class="form-group"><label>Пароль</label><input type="password" name="password" required minlength="6" /></div>
+            <div class="form-group">
+              <label>Роль</label>
+              <select name="role">
+                <option value="child">Ученик</option>
+                <option value="parent">Родитель</option>
+                <option value="teacher">Учитель</option>
+              </select>
+            </div>
+            <button type="submit" class="auth-submit">Зарегистрироваться</button>
+          </form>
+        </>
+      )}
+    </div>
+  </div>
+  <script>
+    document.getElementById('tabLogin')?.addEventListener('click', () => {
+      document.getElementById('loginForm')!.style.display = '';
+      document.getElementById('regForm')!.style.display = 'none';
+      document.getElementById('tabLogin')!.classList.add('active');
+      document.getElementById('tabReg')!.classList.remove('active');
+    });
+    document.getElementById('tabReg')?.addEventListener('click', () => {
+      document.getElementById('loginForm')!.style.display = 'none';
+      document.getElementById('regForm')!.style.display = '';
+      document.getElementById('tabReg')!.classList.add('active');
+      document.getElementById('tabLogin')!.classList.remove('active');
+    });
+  </script>
+</body>
+</html>

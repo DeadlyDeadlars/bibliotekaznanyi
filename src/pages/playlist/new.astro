@@ -1,0 +1,39 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { getSession } from '../../lib/auth';
+import db from '../../lib/db';
+
+const user = getSession(Astro.cookies);
+if (!user) return Astro.redirect('/auth');
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const r = db.prepare('INSERT INTO playlists (creator_id, title, description, is_public) VALUES (?,?,?,?)')
+    .run(user.id, data.get('title'), data.get('description') || '', data.has('is_public') ? 1 : 0);
+  return Astro.redirect(`/playlist/${r.lastInsertRowid}`);
+}
+---
+<Layout title="Новый плейлист">
+  <div class="form-page">
+    <h1>Создать плейлист</h1>
+    <form method="POST" class="create-form">
+      <div class="form-group"><label>Название</label><input type="text" name="title" required placeholder="Например: Урок №5. Животные Арктики" /></div>
+      <div class="form-group"><label>Описание (необязательно)</label><textarea name="description" rows="3" placeholder="Краткое описание"></textarea></div>
+      <div class="form-group"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" name="is_public" /> Публичный (доступен по ссылке)</label></div>
+      <button type="submit" class="btn-submit">Создать</button>
+    </form>
+  </div>
+</Layout>
+
+<style>
+  .form-page { max-width:500px; }
+  .form-page h1 { font-size:22px; font-weight:800; margin-bottom:24px; }
+  .create-form { background:var(--card); padding:28px; border-radius:var(--radius-lg); border:1px solid var(--border); }
+  .form-group { margin-bottom:16px; }
+  .form-group label { display:block; font-weight:600; font-size:13px; margin-bottom:5px; }
+  .form-group input[type=text], .form-group textarea { width:100%; padding:9px 12px; border:1.5px solid var(--border); border-radius:8px; font-family:inherit; font-size:13px; font-weight:500; background:var(--bg-2); color:var(--text); }
+  .form-group input:focus, .form-group textarea:focus { outline:none; border-color:var(--primary); background:#fff; }
+  .form-group textarea { resize:vertical; }
+  .btn-submit { background:var(--primary); color:#fff; border:none; padding:10px 24px; border-radius:9px; font-weight:700; cursor:pointer; font-size:14px; font-family:inherit; transition:all .15s; }
+  .btn-submit:hover { background:var(--primary-h); }
+</style>

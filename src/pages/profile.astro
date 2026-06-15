@@ -1,0 +1,92 @@
+---
+import Layout from '../layouts/Layout.astro';
+import VideoCard from '../components/VideoCard.astro';
+import Icon from '../components/Icon.astro';
+import { getSession } from '../lib/auth';
+import db from '../lib/db';
+import { getVideo } from '../lib/api';
+
+const user = getSession(Astro.cookies);
+if (!user) return Astro.redirect('/auth');
+
+const favRows = db.prepare(
+  'SELECT video_id FROM favorites WHERE user_id = ? ORDER BY added_at DESC LIMIT 20'
+).all(user.id) as any[];
+
+const histRows = db.prepare(
+  'SELECT DISTINCT video_id FROM history WHERE user_id = ? ORDER BY watched_at DESC LIMIT 20'
+).all(user.id) as any[];
+
+const [favVideos, histVideos] = await Promise.all([
+  Promise.all(favRows.map(r => getVideo(r.video_id))),
+  Promise.all(histRows.map(r => getVideo(r.video_id))),
+]);
+
+const totalWatched = (db.prepare(
+  'SELECT COUNT(*) as c FROM watch_statistics WHERE user_id = ?'
+).get(user.id) as any).c;
+
+const playlists = db.prepare(
+  'SELECT * FROM playlists WHERE creator_id = ? ORDER BY created_at DESC'
+).all(user.id) as any[];
+---
+<Layout title="Профиль">
+  <div class="profile-header">
+    <h1>{user.username}</h1>
+    <p>
+      {user.role === 'teacher' ? 'Учитель' : user.role === 'parent' ? 'Родитель' : 'Ученик'}
+      · Просмотрено видео: {totalWatched}
+    </p>
+  </div>
+
+  <div class="profile-section">
+    <h2>Избранное</h2>
+    {favVideos.filter(Boolean).length > 0 ? (
+      <div class="video-grid">{favVideos.filter(Boolean).map(v => <VideoCard video={v!} />)}</div>
+    ) : (
+      <div class="empty-message"><p>Нет избранных видео</p></div>
+    )}
+  </div>
+
+  <div class="profile-section">
+    <h2>Мои плейлисты</h2>
+    {playlists.length > 0 ? (
+      <div class="playlist-grid">
+        {playlists.map(pl => (
+          <a href={`/playlist/${pl.id}`} class="playlist-card">
+            <div class="pl-card-icon"><Icon name="film" size={22} /></div>
+            <div>
+              <div class="pl-card-title">{pl.title}</div>
+              {pl.description && <div class="pl-card-desc">{pl.description}</div>}
+            </div>
+          </a>
+        ))}
+      </div>
+    ) : (
+      <div class="empty-message"><p>Нет плейлистов</p></div>
+    )}
+    <a href="/playlist/new" class="btn-create-pl">
+      <Icon name="plus" size={16} /> Создать плейлист
+    </a>
+  </div>
+
+  <div class="profile-section">
+    <h2>История просмотров</h2>
+    {histVideos.filter(Boolean).length > 0 ? (
+      <div class="video-grid">{histVideos.filter(Boolean).map(v => <VideoCard video={v!} />)}</div>
+    ) : (
+      <div class="empty-message"><p>История пуста</p></div>
+    )}
+  </div>
+</Layout>
+
+<style>
+  .playlist-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:14px; margin-bottom:16px; }
+  .playlist-card { display:flex; gap:12px; align-items:center; background:var(--card); border-radius:var(--radius); padding:16px; text-decoration:none; color:inherit; border:1px solid var(--border); transition:all .15s; }
+  .playlist-card:hover { border-color:var(--primary); box-shadow:var(--shadow-sm); }
+  .pl-card-icon { color:var(--primary); flex-shrink:0; }
+  .pl-card-title { font-weight:700; font-size:14px; }
+  .pl-card-desc { font-size:12px; color:var(--text-2); margin-top:3px; }
+  .btn-create-pl { display:inline-flex; align-items:center; gap:6px; background:var(--primary); color:#fff; padding:9px 18px; border-radius:9px; text-decoration:none; font-weight:600; font-size:13px; transition:all .15s; margin-top:4px; }
+  .btn-create-pl:hover { background:var(--primary-h); }
+</style>

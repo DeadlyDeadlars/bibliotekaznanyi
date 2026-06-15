@@ -1,0 +1,54 @@
+---
+import Icon from '../components/Icon.astro';
+const { title = 'Админ', page = '' } = Astro.props;
+---
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{title} — Админ</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/main.css" />
+  <style>
+    body { display:flex; min-height:100vh; }
+    .adm-nav-item svg { flex-shrink:0; }
+  </style>
+</head>
+<body>
+  <aside class="adm-sidebar">
+    <div class="adm-logo">
+      <span class="adm-logo-icon"><Icon name="book" size={14} /></span>
+      Админ-панель
+    </div>
+    <div class="adm-nav-label">Контент</div>
+    <a href="/admin" class={`adm-nav-item ${page==='dashboard'?'active':''}`}>
+      <Icon name="chart" size={16} /> Обзор
+    </a>
+    <a href="/admin/videos" class={`adm-nav-item ${page==='videos'?'active':''}`}>
+      <Icon name="film" size={16} /> Видео
+    </a>
+    <a href="/admin/categories" class={`adm-nav-item ${page==='categories'?'active':''}`}>
+      <Icon name="list" size={16} /> Категории
+    </a>
+    <div class="adm-nav-label">Парсер</div>
+    <a href="/admin/sources" class={`adm-nav-item ${page==='sources'?'active':''}`}>
+      <Icon name="globe" size={16} /> Источники
+    </a>
+    <a href="/admin/logs" class={`adm-nav-item ${page==='logs'?'active':''}`}>
+      <Icon name="info" size={16} /> Логи
+    </a>
+    <div class="adm-nav-label">Пользователи</div>
+    <a href="/admin/users" class={`adm-nav-item ${page==='users'?'active':''}`}>
+      <Icon name="user" size={16} /> Пользователи
+    </a>
+    <div style="margin-top:auto; padding-top:16px; border-top:1px solid #1e293b;">
+      <a href="/admin/logout" class="adm-nav-item">
+        <Icon name="logout" size={16} /> Выйти
+      </a>
+    </div>
+  </aside>
+  <main class="adm-main">
+    <slot />
+  </main>
+</body>
+</html>

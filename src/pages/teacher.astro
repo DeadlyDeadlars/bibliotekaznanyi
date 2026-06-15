@@ -1,0 +1,140 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Icon from '../components/Icon.astro';
+import { getSession } from '../lib/auth';
+import db from '../lib/db';
+import { getVideos } from '../lib/api';
+
+const user = getSession(Astro.cookies);
+if (!user) return Astro.redirect('/auth');
+if (user.role !== 'teacher') return Astro.redirect('/');
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const action = data.get('action') as string;
+  if (action === 'create_playlist') {
+    db.prepare('INSERT INTO playlists (creator_id, title, description, is_public) VALUES (?,?,?,?)')
+      .run(user.id, data.get('title'), data.get('description') || '', data.has('is_public') ? 1 : 0);
+    return Astro.redirect('/teacher');
+  }
+  if (action === 'assign_playlist') {
+    db.prepare('INSERT INTO assigned_playlists (playlist_id, student_id, assigned_by, due_date) VALUES (?,?,?,?)')
+      .run(data.get('playlist_id'), data.get('student_id'), user.id, data.get('due_date') || null);
+    return Astro.redirect('/teacher');
+  }
+}
+
+const playlists = db.prepare(`
+  SELECT p.*, COUNT(pv.id) as video_count
+  FROM playlists p LEFT JOIN playlist_videos pv ON p.id = pv.playlist_id
+  WHERE p.creator_id = ? GROUP BY p.id ORDER BY p.created_at DESC
+`).all(user.id) as any[];
+
+const students = db.prepare("SELECT id, username FROM users WHERE role = 'child' ORDER BY username").all() as any[];
+---
+<Layout title="Панель учителя">
+  <div class="content-header">
+    <h1>Кабинет учителя</h1>
+    <p>Управляйте плейлистами и назначайте задания ученикам</p>
+  </div>
+
+  <button class="btn-primary" id="openCreate">
+    <Icon name="plus" size={15} /> Создать плейлист
+  </button>
+
+  <div class="pl-list">
+    {playlists.length === 0 && <div class="empty-message" style="margin-top:20px"><p>Плейлистов пока нет</p></div>}
+    {playlists.map(pl => (
+      <div class="pl-card">
+        <div class="pl-info">
+          <div class="pl-title">{pl.title}</div>
+          {pl.description && <div class="pl-desc">{pl.description}</div>}
+          <div class="pl-meta">
+            <Icon name="film" size={13} /> {pl.video_count} видео ·
+            {pl.is_public ? <><Icon name="globe" size={13} /> Публичный</> : <><Icon name="lock" size={13} /> Приватный</>}
+          </div>
+        </div>
+        <div class="pl-actions">
+          <a href={`/playlist/${pl.id}`} class="btn-sm">Открыть</a>
+          <button class="btn-sm btn-accent assign-btn" data-id={pl.id}>
+            <Icon name="send" size={13} /> Назначить
+          </button>
+        </div>
+      </div>
+    ))}
+  </div>
+
+  <div class="modal" id="modalCreate">
+    <div class="modal-box">
+      <h2>Создать плейлист</h2>
+      <form method="POST">
+        <input type="hidden" name="action" value="create_playlist" />
+        <div class="form-group"><label>Название</label><input type="text" name="title" required /></div>
+        <div class="form-group"><label>Описание</label><textarea name="description" rows="3"></textarea></div>
+        <div class="form-group"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" name="is_public" /> Публичный плейлист</label></div>
+        <div class="modal-btns">
+          <button type="submit" class="btn-primary">Создать</button>
+          <button type="button" class="btn-cancel" id="closeCreate">Отмена</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal" id="modalAssign">
+    <div class="modal-box">
+      <h2>Назначить плейлист</h2>
+      <form method="POST">
+        <input type="hidden" name="action" value="assign_playlist" />
+        <input type="hidden" name="playlist_id" id="assignPlId" />
+        <div class="form-group">
+          <label>Ученик</label>
+          <select name="student_id" required>
+            {students.map(s => <option value={s.id}>{s.username}</option>)}
+          </select>
+        </div>
+        <div class="form-group"><label>Срок (необязательно)</label><input type="date" name="due_date" /></div>
+        <div class="modal-btns">
+          <button type="submit" class="btn-primary">Назначить</button>
+          <button type="button" class="btn-cancel" id="closeAssign">Отмена</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</Layout>
+
+<script>
+  document.getElementById('openCreate')?.addEventListener('click', () => document.getElementById('modalCreate')?.classList.add('open'));
+  document.getElementById('closeCreate')?.addEventListener('click', () => document.getElementById('modalCreate')?.classList.remove('open'));
+  document.getElementById('closeAssign')?.addEventListener('click', () => document.getElementById('modalAssign')?.classList.remove('open'));
+  document.querySelectorAll('.assign-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      (document.getElementById('assignPlId') as HTMLInputElement).value = (btn as HTMLElement).dataset.id!;
+      document.getElementById('modalAssign')?.classList.add('open');
+    });
+  });
+</script>
+
+<style>
+  .btn-primary { display:inline-flex; align-items:center; gap:7px; background:var(--primary); color:#fff; border:none; padding:9px 18px; border-radius:9px; font-weight:600; cursor:pointer; font-size:13px; font-family:inherit; transition:all .15s; text-decoration:none; margin-bottom:20px; }
+  .btn-primary:hover { background:var(--primary-h); }
+  .pl-list { display:flex; flex-direction:column; gap:10px; margin-top:4px; }
+  .pl-card { background:var(--card); border-radius:var(--radius); padding:18px 20px; border:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+  .pl-title { font-size:15px; font-weight:700; }
+  .pl-desc { font-size:13px; color:var(--text-2); margin-top:3px; }
+  .pl-meta { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--text-3); margin-top:6px; }
+  .pl-actions { display:flex; gap:8px; flex-shrink:0; }
+  .btn-sm { display:inline-flex; align-items:center; gap:5px; background:var(--bg-2); color:var(--text); border:1px solid var(--border); padding:7px 13px; border-radius:8px; font-weight:600; cursor:pointer; font-size:12px; font-family:inherit; text-decoration:none; transition:all .15s; }
+  .btn-sm:hover { border-color:var(--primary); color:var(--primary); }
+  .btn-accent { background:var(--primary-s); color:var(--primary); border-color:var(--primary); }
+  .btn-cancel { background:var(--bg-2); color:var(--text); border:none; padding:9px 18px; border-radius:9px; font-weight:600; cursor:pointer; font-size:13px; font-family:inherit; }
+  .modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(2px); }
+  .modal.open { display:flex; }
+  .modal-box { background:var(--card); padding:32px; border-radius:var(--radius-lg); width:90%; max-width:480px; max-height:90vh; overflow-y:auto; box-shadow:var(--shadow-lg); }
+  .modal-box h2 { font-size:18px; font-weight:800; margin-bottom:20px; }
+  .modal-btns { display:flex; gap:10px; margin-top:20px; }
+  .form-group { margin-bottom:14px; }
+  .form-group label { display:block; font-weight:600; font-size:13px; margin-bottom:5px; }
+  .form-group input, .form-group select, .form-group textarea { width:100%; padding:9px 12px; border:1.5px solid var(--border); border-radius:8px; font-family:inherit; font-size:13px; font-weight:500; background:var(--bg-2); color:var(--text); }
+  .form-group input:focus, .form-group select:focus, .form-group textarea:focus { outline:none; border-color:var(--primary); background:#fff; }
+  .form-group textarea { resize:vertical; }
+</style>

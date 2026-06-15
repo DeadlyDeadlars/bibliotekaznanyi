@@ -1,0 +1,23 @@
+---
+import Layout from '../layouts/Layout.astro';
+import VideoCard from '../components/VideoCard.astro';
+import { searchVideos } from '../lib/api';
+import { getSession } from '../lib/auth';
+
+const user = getSession(Astro.cookies);
+const q = Astro.url.searchParams.get('q') ?? '';
+const results = q ? await searchVideos(q) : [];
+---
+<Layout title={q ? `Поиск: ${q}` : 'Поиск'}>
+  <div class="content-header">
+    <h1>Результаты поиска</h1>
+    {q && <p>«{q}»</p>}
+  </div>
+  {q ? (
+    results.length > 0
+      ? <div class="video-grid">{results.map(v => <VideoCard video={v} />)}</div>
+      : <div class="empty-message"><p>Ничего не найдено</p></div>
+  ) : (
+    <div class="empty-message"><p>Введите запрос в поисковую строку</p></div>
+  )}
+</Layout>

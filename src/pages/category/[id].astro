@@ -1,0 +1,20 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import VideoCard from '../../components/VideoCard.astro';
+import { getVideos, getCategories } from '../../lib/api';
+import { getSession } from '../../lib/auth';
+
+const user = getSession(Astro.cookies);
+const { id } = Astro.params;
+const [categories, videos] = await Promise.all([getCategories(), getVideos(`category_id=${id}`)]);
+const category = categories.find(c => c.id == Number(id));
+if (!category) return Astro.redirect('/');
+---
+<Layout title={category.name} activeCategoryId={Number(id)}>
+  <div class="content-header"><h1>{category.name}</h1></div>
+  {videos.length > 0 ? (
+    <div class="video-grid">{videos.map(v => <VideoCard video={v} />)}</div>
+  ) : (
+    <div class="empty-message"><p>В этой категории пока нет видео</p></div>
+  )}
+</Layout>

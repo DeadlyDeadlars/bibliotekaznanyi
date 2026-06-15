@@ -1,0 +1,27 @@
+---
+import type { Video } from '../lib/api';
+import { formatDuration } from '../lib/api';
+import Icon from './Icon.astro';
+const { video } = Astro.props as { video: Video };
+---
+<div class="video-card">
+  <a href={`/video/${video.id}`}>
+    <div class="video-thumbnail">
+      <img src={video.preview_url} alt={video.title} loading="lazy" />
+      <div class="video-play-overlay">
+        <div class="video-play-btn">
+          <Icon name="play" size={18} />
+        </div>
+      </div>
+      <span class="video-duration">{formatDuration(video.duration)}</span>
+    </div>
+    <div class="video-info">
+      <h3>{video.title}</h3>
+      <div class="video-meta">
+        {video.category_name && <span>{video.category_name}</span>}
+        <span class="age-badge">{video.age_group}</span>
+        {(video.view_count ?? 0) > 0 && <span style="margin-left:auto;font-size:11px;color:var(--text-3)">👁 {video.view_count}</span>}
+      </div>
+    </div>
+  </a>
+</div>

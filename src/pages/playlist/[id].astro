@@ -1,0 +1,101 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import VideoCard from '../../components/VideoCard.astro';
+import Icon from '../../components/Icon.astro';
+import { getSession } from '../../lib/auth';
+import db from '../../lib/db';
+import { getVideo, getVideos } from '../../lib/api';
+
+const user = getSession(Astro.cookies);
+if (!user) return Astro.redirect('/auth');
+
+const { id } = Astro.params;
+const plId = Number(id);
+const playlist = db.prepare('SELECT * FROM playlists WHERE id = ?').get(plId) as any;
+if (!playlist) return Astro.redirect('/profile');
+if (playlist.creator_id !== user.id && !playlist.is_public) return Astro.redirect('/profile');
+
+const isOwner = playlist.creator_id === user.id;
+
+if (Astro.request.method === 'POST' && isOwner) {
+  const data = await Astro.request.formData();
+  const action = data.get('action') as string;
+  if (action === 'add_video') {
+    const r = db.prepare('SELECT COALESCE(MAX(position),0)+1 as pos FROM playlist_videos WHERE playlist_id = ?').get(plId) as any;
+    db.prepare('INSERT OR IGNORE INTO playlist_videos (playlist_id, video_id, position) VALUES (?,?,?)').run(plId, data.get('video_id'), r.pos);
+  }
+  if (action === 'remove_video') {
+    db.prepare('DELETE FROM playlist_videos WHERE playlist_id = ? AND video_id = ?').run(plId, data.get('video_id'));
+  }
+  return Astro.redirect(`/playlist/${plId}`);
+}
+
+const pvRows = db.prepare('SELECT video_id FROM playlist_videos WHERE playlist_id = ? ORDER BY position').all(plId) as any[];
+const plVideos = (await Promise.all(pvRows.map(r => getVideo(r.video_id)))).filter(Boolean);
+const allVideos = isOwner ? await getVideos('limit=50') : [];
+const plVideoIds = new Set(pvRows.map(r => r.video_id));
+---
+<Layout title={playlist.title}>
+  <div class="content-header">
+    <h1>{playlist.title}</h1>
+    {playlist.description && <p>{playlist.description}</p>}
+    <div style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;color:var(--text-2);">
+      <Icon name="film" size={14} /> {plVideos.length} видео ·
+      {playlist.is_public
+        ? <><Icon name="globe" size={14} /> Публичный</>
+        : <><Icon name="lock" size={14} /> Приватный</>}
+    </div>
+  </div>
+
+  {plVideos.length > 0 ? (
+    <div class="video-grid">
+      {plVideos.map(v => (
+        <div class="video-card-wrap">
+          <VideoCard video={v!} />
+          {isOwner && (
+            <form method="POST" class="remove-form">
+              <input type="hidden" name="action" value="remove_video" />
+              <input type="hidden" name="video_id" value={v!.id} />
+              <button type="submit" class="remove-btn">
+                <Icon name="trash" size={13} /> Убрать
+              </button>
+            </form>
+          )}
+        </div>
+      ))}
+    </div>
+  ) : (
+    <div class="empty-message"><p>Плейлист пуст</p></div>
+  )}
+
+  {isOwner && allVideos.filter(v => !plVideoIds.has(v.id)).length > 0 && (
+    <div class="add-section">
+      <h2>Добавить видео</h2>
+      <div class="video-grid">
+        {allVideos.filter(v => !plVideoIds.has(v.id)).map(v => (
+          <div class="video-card-wrap">
+            <VideoCard video={v} />
+            <form method="POST" class="add-form">
+              <input type="hidden" name="action" value="add_video" />
+              <input type="hidden" name="video_id" value={v.id} />
+              <button type="submit" class="add-btn">
+                <Icon name="plus" size={13} /> Добавить
+              </button>
+            </form>
+          </div>
+        ))}
+      </div>
+    </div>
+  )}
+</Layout>
+
+<style>
+  .video-card-wrap { position:relative; }
+  .remove-btn, .add-btn { width:100%; margin-top:4px; padding:7px; border:none; border-radius:8px; font-weight:600; font-size:12px; cursor:pointer; font-family:inherit; transition:all .15s; display:flex; align-items:center; justify-content:center; gap:5px; }
+  .remove-btn { background:#fee2e2; color:#dc2626; }
+  .remove-btn:hover { background:#fecaca; }
+  .add-btn { background:var(--primary-s); color:var(--primary); }
+  .add-btn:hover { background:var(--primary); color:#fff; }
+  .add-section { margin-top:40px; }
+  .add-section h2 { font-size:18px; font-weight:700; margin-bottom:16px; }
+</style>

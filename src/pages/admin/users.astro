@@ -1,0 +1,171 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import db from '../../lib/db';
+if (Astro.cookies.get('admin_session')?.value !== 'ok') return Astro.redirect('/admin/login');
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const action = data.get('action') as string;
+
+  if (action === 'set_role') {
+    db.prepare('UPDATE users SET role=? WHERE id=?').run(data.get('role'), data.get('id'));
+  }
+  if (action === 'toggle_block') {
+    db.prepare('UPDATE users SET is_blocked=1-is_blocked, session_token=NULL WHERE id=?').run(data.get('id'));
+  }
+  if (action === 'delete') {
+    db.prepare('DELETE FROM users WHERE id=?').run(data.get('id'));
+  }
+
+  // Bulk
+  if (action === 'bulk_block' || action === 'bulk_unblock' || action === 'bulk_delete') {
+    const ids = data.getAll('ids[]') as string[];
+    if (ids.length) {
+      const ph = ids.map(() => '?').join(',');
+      if (action === 'bulk_block')   db.prepare(`UPDATE users SET is_blocked=1, session_token=NULL WHERE id IN (${ph})`).run(...ids);
+      if (action === 'bulk_unblock') db.prepare(`UPDATE users SET is_blocked=0 WHERE id IN (${ph})`).run(...ids);
+      if (action === 'bulk_delete')  db.prepare(`DELETE FROM users WHERE id IN (${ph})`).run(...ids);
+    }
+  }
+
+  return Astro.redirect('/admin/users' + (Astro.url.search ? Astro.url.search : ''));
+}
+
+const q = Astro.url.searchParams.get('q') ?? '';
+const filterRole = Astro.url.searchParams.get('role') ?? 'all';
+const filterBlock = Astro.url.searchParams.get('blocked') ?? 'all';
+
+let query = 'SELECT id,username,email,role,is_blocked,created_at FROM users';
+const conds: string[] = [];
+if (q) conds.push(`(username LIKE '%${q.replace(/'/g,"''")}%' OR email LIKE '%${q.replace(/'/g,"''")}%')`);
+if (filterRole !== 'all') conds.push(`role='${filterRole}'`);
+if (filterBlock === '1') conds.push('is_blocked=1');
+if (filterBlock === '0') conds.push('is_blocked=0');
+if (conds.length) query += ' WHERE ' + conds.join(' AND ');
+query += ' ORDER BY created_at DESC';
+
+const users = db.prepare(query).all() as any[];
+const counts = {
+  total:   (db.prepare('SELECT COUNT(*) as c FROM users').get() as any).c,
+  blocked: (db.prepare('SELECT COUNT(*) as c FROM users WHERE is_blocked=1').get() as any).c,
+};
+---
+<AdminLayout title="Пользователи" page="users">
+  <div class="adm-header">
+    <div class="adm-title">Пользователи</div>
+    <div style="display:flex;gap:8px;font-size:13px;color:var(--text-2)">
+      Всего: <b>{counts.total}</b> &nbsp;|&nbsp; Заблокировано: <b style="color:#dc2626">{counts.blocked}</b>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;align-items:center;">
+    {(['all','child','parent','teacher'] as const).map(r => (
+      <a href={`/admin/users?role=${r}&blocked=${filterBlock}&q=${q}`}
+         class={`btn-xs ${filterRole===r?'btn-xs-primary':'btn-xs-gray'}`}>
+        {r === 'all' ? 'Все роли' : r}
+      </a>
+    ))}
+    <a href={`/admin/users?role=${filterRole}&blocked=all&q=${q}`}  class={`btn-xs ${filterBlock==='all'?'btn-xs-primary':'btn-xs-gray'}`}>Все</a>
+    <a href={`/admin/users?role=${filterRole}&blocked=0&q=${q}`}    class={`btn-xs ${filterBlock==='0'?'btn-xs-success':'btn-xs-gray'}`}>Активные</a>
+    <a href={`/admin/users?role=${filterRole}&blocked=1&q=${q}`}    class={`btn-xs ${filterBlock==='1'?'btn-xs-danger':'btn-xs-gray'}`}>Заблокированные</a>
+    <form style="margin-left:auto;display:flex;gap:6px;">
+      <input type="hidden" name="role" value={filterRole} />
+      <input type="hidden" name="blocked" value={filterBlock} />
+      <input class="adm-input" style="width:200px" name="q" placeholder="Поиск по имени / email..." value={q} />
+      <button type="submit" class="btn-xs btn-xs-primary">Найти</button>
+    </form>
+  </div>
+
+  <!-- Bulk form -->
+  <form method="POST" id="bulkForm">
+    <input type="hidden" name="action" id="bulkAction" value="" />
+
+    <div id="bulkBar" style="display:none;background:#f0f4ff;border:1px solid #c7d2fe;border-radius:10px;padding:10px 16px;margin-bottom:12px;align-items:center;gap:10px;flex-wrap:wrap;">
+      <span id="bulkCount" style="font-size:13px;font-weight:600;color:var(--primary)">0 выбрано</span>
+      <button type="button" onclick="bulkSubmit('bulk_block')"   class="btn-xs btn-xs-danger">🔒 Заблокировать</button>
+      <button type="button" onclick="bulkSubmit('bulk_unblock')" class="btn-xs btn-xs-success">🔓 Разблокировать</button>
+      <button type="button" onclick="bulkSubmit('bulk_delete')"  class="btn-xs btn-xs-danger">Удалить</button>
+      <button type="button" onclick="selectAll(false)" class="btn-xs btn-xs-gray" style="margin-left:auto">Снять выделение</button>
+    </div>
+
+    <div class="adm-card">
+      <table class="adm-table">
+        <thead>
+          <tr>
+            <th style="width:36px"><input type="checkbox" id="checkAll" /></th>
+            <th>Пользователь</th><th>Email</th><th>Роль</th><th>Статус</th><th>Дата</th><th>Действия</th>
+          </tr>
+        </thead>
+        <tbody>
+          {users.map(u => (
+            <tr style={u.is_blocked ? 'opacity:.6' : ''}>
+              <td><input type="checkbox" name="ids[]" value={u.id} class="row-check" /></td>
+              <td style="font-weight:600">{u.username}</td>
+              <td style="font-size:13px;color:var(--text-2)">{u.email}</td>
+              <td>
+                <form method="POST" style="display:inline">
+                  <input type="hidden" name="action" value="set_role" />
+                  <input type="hidden" name="id" value={u.id} />
+                  <select name="role" class="adm-input" style="padding:3px 6px;width:auto;font-size:12px" onchange="this.form.submit()">
+                    {(['child','parent','teacher'] as const).map(r => (
+                      <option value={r} selected={u.role === r}>{r}</option>
+                    ))}
+                  </select>
+                </form>
+              </td>
+              <td>
+                {u.is_blocked
+                  ? <span class="badge badge-red">Заблокирован</span>
+                  : <span class="badge badge-green">Активен</span>}
+              </td>
+              <td style="font-size:12px;color:var(--text-3)">{u.created_at?.slice(0,10)}</td>
+              <td>
+                <div style="display:flex;gap:5px;">
+                  <form method="POST" style="display:inline">
+                    <input type="hidden" name="action" value="toggle_block" />
+                    <input type="hidden" name="id" value={u.id} />
+                    <button type="submit" class={`btn-xs ${u.is_blocked ? 'btn-xs-success' : 'btn-xs-danger'}`}>
+                      {u.is_blocked ? '🔓 Разблок.' : '🔒 Блок.'}
+                    </button>
+                  </form>
+                  <form method="POST" style="display:inline" onsubmit="return confirm('Удалить пользователя?')">
+                    <input type="hidden" name="action" value="delete" />
+                    <input type="hidden" name="id" value={u.id} />
+                    <button type="submit" class="btn-xs btn-xs-danger">Удалить</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          ))}
+          {users.length === 0 && <tr><td colspan="7" style="text-align:center;color:var(--text-3);padding:32px">Пользователи не найдены</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  </form>
+</AdminLayout>
+
+<script>
+  function bulkSubmit(action: string) {
+    const checked = document.querySelectorAll('.row-check:checked');
+    if (!checked.length) return;
+    if (action === 'bulk_delete' && !confirm(`Удалить ${checked.length} пользователей?`)) return;
+    (document.getElementById('bulkAction') as HTMLInputElement).value = action;
+    (document.getElementById('bulkForm') as HTMLFormElement).submit();
+  }
+
+  function selectAll(state: boolean) {
+    document.querySelectorAll<HTMLInputElement>('.row-check').forEach(c => c.checked = state);
+    updateBulkBar();
+  }
+
+  function updateBulkBar() {
+    const count = document.querySelectorAll('.row-check:checked').length;
+    const bar = document.getElementById('bulkBar')!;
+    bar.style.display = count > 0 ? 'flex' : 'none';
+    document.getElementById('bulkCount')!.textContent = `${count} выбрано`;
+  }
+
+  document.getElementById('checkAll')?.addEventListener('change', e => selectAll((e.target as HTMLInputElement).checked));
+  document.querySelectorAll('.row-check').forEach(c => c.addEventListener('change', updateBulkBar));
+</script>

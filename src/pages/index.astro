@@ -1,0 +1,46 @@
+---
+import Layout from '../layouts/Layout.astro';
+import VideoCard from '../components/VideoCard.astro';
+import { getVideos } from '../lib/api';
+import { getSession } from '../lib/auth';
+import db from '../lib/db';
+
+const user = getSession(Astro.cookies);
+
+let videos: any[] = [];
+let subtitle = 'Смотри интересные видео и учись новому!';
+
+if (user) {
+  const u = db.prepare('SELECT onboarding_done, interests FROM users WHERE id=?').get(user.id) as any;
+  if (!u?.onboarding_done) return Astro.redirect('/onboarding');
+
+  if (u.interests) {
+    const ids = u.interests.split(',').filter(Boolean);
+    if (ids.length) {
+      const ph = ids.map(() => '?').join(',');
+      videos = db.prepare(
+        `SELECT v.*, c.name as category_name FROM videos v
+         LEFT JOIN categories c ON v.category_id=c.id
+         WHERE v.is_active=1 AND v.category_id IN (${ph})
+         ORDER BY v.view_count DESC, v.created_at DESC LIMIT 50`
+      ).all(...ids) as any[];
+      subtitle = 'Подобрано по твоим интересам';
+    }
+  }
+}
+
+if (!videos.length) videos = await getVideos();
+---
+<Layout title="Главная">
+  <div class="content-header">
+    <h1>Главная</h1>
+    <p>{subtitle}</p>
+  </div>
+  {videos.length > 0 ? (
+    <div class="video-grid">
+      {videos.map(v => <VideoCard video={v} />)}
+    </div>
+  ) : (
+    <div class="empty-message"><p>Видео пока нет. Скоро появятся!</p></div>
+  )}
+</Layout>

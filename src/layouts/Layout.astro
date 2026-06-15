@@ -1,0 +1,164 @@
+---
+import { getCategories } from '../lib/api';
+import { getSession } from '../lib/auth';
+import Icon from '../components/Icon.astro';
+
+const { title = 'Библиотека Знаний', activeCategoryId, newAchievements = [] } = Astro.props;
+const user = await getSession(Astro.cookies);
+const categories = await getCategories();
+---
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{title} — Библиотека Знаний</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/main.css" />
+  <script>document.documentElement.setAttribute('data-theme', localStorage.getItem('theme') ?? 'light')</script>
+</head>
+<body>
+  <header class="header">
+    <div class="header-left">
+      <button class="menu-btn" id="menuBtn" aria-label="Меню">
+        <Icon name="menu" size={20} />
+      </button>
+      <a href="/" class="logo">
+        <span class="logo-icon"><Icon name="book" size={16} /></span>
+        Библиотека
+      </a>
+    </div>
+
+    <div class="header-center">
+      <form action="/search" method="GET" class="search-container">
+        <span class="search-icon"><Icon name="search" size={16} /></span>
+        <input type="text" name="q" class="search-input" placeholder="Поиск видео..." />
+        <button type="submit" class="search-btn" aria-label="Найти">
+          <Icon name="search" size={16} />
+        </button>
+      </form>
+    </div>
+
+    <div class="header-right">
+      <button class="theme-btn" id="themeBtn" aria-label="Сменить тему" title="Тёмная/светлая тема">
+        <svg id="themeIcon" xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+      {user ? (
+        <>
+          <a href="/profile" class="profile-btn">
+            <Icon name="user" size={15} />
+            {user.username}
+          </a>
+          <a href="/logout" class="logout-btn" title="Выйти">
+            <Icon name="logout" size={16} />
+          </a>
+        </>
+      ) : (
+        <a href="/auth" class="auth-btn">Войти</a>
+      )}
+    </div>
+  </header>
+
+  <nav class="sidebar" id="sidebar">
+    <div class="sidebar-section">
+      <a href="/" class={`sidebar-item ${!activeCategoryId ? 'active' : ''}`}>
+        <span class="sidebar-item-icon"><Icon name="home" size={17} /></span>
+        Главная
+      </a>
+      <a href="/recommended" class="sidebar-item">
+        <span class="sidebar-item-icon"><Icon name="star" size={17} /></span>
+        Рекомендуемые
+      </a>
+    </div>
+
+    {categories.length > 0 && (
+      <div class="sidebar-section">
+        <div class="sidebar-label">Предметы</div>
+        {categories.map(cat => (
+          <a href={`/category/${cat.id}`} class={`sidebar-item ${activeCategoryId == cat.id ? 'active' : ''}`}>
+            <span class="sidebar-item-icon"><Icon name="book" size={17} /></span>
+            {cat.name}
+          </a>
+        ))}
+      </div>
+    )}
+
+    {user && (
+      <div class="sidebar-section">
+        <div class="sidebar-label">Личное</div>
+        <a href="/profile" class="sidebar-item">
+          <span class="sidebar-item-icon"><Icon name="user" size={17} /></span>
+          Профиль
+        </a>
+        <a href="/achievements" class="sidebar-item">
+          <span class="sidebar-item-icon"><Icon name="trophy" size={17} /></span>
+          Достижения
+        </a>
+        {user.role === 'teacher' && (
+          <a href="/teacher" class="sidebar-item">
+            <span class="sidebar-item-icon"><Icon name="graduation" size={17} /></span>
+            Кабинет учителя
+          </a>
+        )}
+        {user.role === 'parent' && (
+          <a href="/parent" class="sidebar-item">
+            <span class="sidebar-item-icon"><Icon name="family" size={17} /></span>
+            Кабинет родителя
+          </a>
+        )}
+      </div>
+    )}
+  </nav>
+
+  <main class="main-content">
+    <slot />
+  </main>
+
+  <script>
+    // Theme
+    const saved = localStorage.getItem('theme') ?? 'light';
+    document.documentElement.setAttribute('data-theme', saved);
+    function updateIcon(theme: string) {
+      const icon = document.getElementById('themeIcon');
+      if (!icon) return;
+      icon.innerHTML = theme === 'dark'
+        ? '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>'
+        : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+    }
+    updateIcon(saved);
+    document.getElementById('themeBtn')?.addEventListener('click', () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('theme', next);
+      updateIcon(next);
+    });
+
+    // Sidebar
+    const btn = document.getElementById('menuBtn');
+    const sidebar = document.getElementById('sidebar');
+    btn?.addEventListener('click', () => sidebar?.classList.toggle('open'));
+    document.addEventListener('click', e => {
+      if (window.innerWidth <= 1024 && sidebar?.classList.contains('open')) {
+        if (!sidebar.contains(e.target as Node) && e.target !== btn) {
+          sidebar.classList.remove('open');
+        }
+      }
+    });
+  </script>  {newAchievements.length > 0 && (
+    <div id="achToasts" style="position:fixed;bottom:24px;right:24px;z-index:9999;display:flex;flex-direction:column;gap:10px;pointer-events:none;">
+      {newAchievements.map((ach, i) => (
+        <div class="ach-toast" style={`animation-delay:${i * 0.4}s`}>
+          <div class="ach-toast-icon">🏆</div>
+          <div>
+            <div class="ach-toast-title">Достижение получено!</div>
+            <div class="ach-toast-name">{ach.name}</div>
+            <div class="ach-toast-desc">{ach.description}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )}
+
+</body>
+</html>

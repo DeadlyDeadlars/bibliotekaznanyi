@@ -1,0 +1,64 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import db from '../../lib/db';
+if (Astro.cookies.get('admin_session')?.value !== 'ok') return Astro.redirect('/admin/login');
+
+if (Astro.request.method === 'POST') {
+  const data = await Astro.request.formData();
+  const action = data.get('action') as string;
+  if (action === 'toggle') db.prepare('UPDATE categories SET is_active=1-is_active WHERE id=?').run(data.get('id'));
+  if (action === 'add') db.prepare('INSERT OR IGNORE INTO categories (name) VALUES (?)').run(data.get('name'));
+  return Astro.redirect('/admin/categories');
+}
+
+const categories = db.prepare(`
+  SELECT c.*, COUNT(v.id) as video_count
+  FROM categories c LEFT JOIN videos v ON v.category_id=c.id
+  GROUP BY c.id ORDER BY c.name
+`).all() as any[];
+---
+<AdminLayout title="Категории" page="categories">
+  <div class="adm-header">
+    <div class="adm-title">Категории</div>
+    <button class="btn-xs btn-xs-primary" id="openAdd" style="padding:7px 14px">+ Добавить</button>
+  </div>
+  <div class="adm-card">
+    <table class="adm-table">
+      <thead><tr><th>Название</th><th>Видео</th><th>Статус</th><th>Действия</th></tr></thead>
+      <tbody>
+        {categories.map(c => (
+          <tr>
+            <td style="font-weight:600">{c.name}</td>
+            <td><span class="badge badge-blue">{c.video_count}</span></td>
+            <td>{c.is_active ? <span class="badge badge-green">Активна</span> : <span class="badge badge-red">Скрыта</span>}</td>
+            <td>
+              <form method="POST" style="display:inline">
+                <input type="hidden" name="action" value="toggle" />
+                <input type="hidden" name="id" value={c.id} />
+                <button type="submit" class="btn-xs btn-xs-gray">{c.is_active ? 'Скрыть' : 'Показать'}</button>
+              </form>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="modal" id="addModal">
+    <div class="modal-box">
+      <h3>Добавить категорию</h3>
+      <form method="POST" class="adm-form">
+        <input type="hidden" name="action" value="add" />
+        <div><label class="adm-label">Название</label><input class="adm-input" name="name" required /></div>
+        <div class="modal-btns">
+          <button type="submit" class="btn-xs btn-xs-primary" style="padding:8px 18px">Добавить</button>
+          <button type="button" class="btn-xs btn-xs-gray" id="closeAdd" style="padding:8px 18px">Отмена</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</AdminLayout>
+<script>
+  document.getElementById('openAdd')?.addEventListener('click', () => document.getElementById('addModal')?.classList.add('open'));
+  document.getElementById('closeAdd')?.addEventListener('click', () => document.getElementById('addModal')?.classList.remove('open'));
+</script>
